@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Calculadora de Juros Compostos</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+ 
+<h1>Calculadora de Juros Compostos</h1>
+ 
+<label>Valor Inicial (R$):</label><br>
+<input type="number" id="capitalInicial"><br><br>
+ 
+<label>Taxa de juros (%):</label><br>
+<input type="number" id="taxaJuros">
+<select id="periodoTaxa">
+    <option value="anual">ao ano</option>
+    <option value="mensal">ao mês</option>
+</select><br><br>
+ 
+<label>Tempo:</label><br>
+<input type="number" id="tempoPeriodos">
+<select id="periodoTempo">
+    <option value="anos">anos</option>
+    <option value="meses">meses</option>
+</select><br><br>
+ 
+<label>Aporte periódico (R$):</label><br>
+<input type="number" id="aporteMensal">
+<select id="periodoAporte">
+    <option value="anual">por ano</option>
+    <option value="mensal">por mês</option>
+</select><br><br>
+ 
+<label>Inflação (%):</label><br>
+<input type="number" id="inflacao" value="0">
+<select id="periodoInflacao">
+    <option value="anual">ao ano</option>
+    <option value="mensal">ao mês</option>
+</select><br><br>
+ 
+<label>Imposto de Renda sobre lucro (%):</label><br>
+<input type="number" id="impostoRenda" value="0"><br><br>
+ 
+<button onclick="calcular()">Calcular</button>
+ 
+<h2 id="textoInvestido"></h2>
+<h2 id="textoMontante"></h2>
+<h2 id="textoValorReal"></h2>
+<h2 id="textoLucroLiquido"></h2>
+ 
+<canvas id="grafico"></canvas>
+ 
+<script>
+    let graficoAtual = null;
+ 
+    // Converte uma taxa de juros anual para mensal (equivalência composta)
+    function taxaAnualParaMensal(taxaAnual) {
+        return Math.pow(1 + taxaAnual, 1 / 12) - 1;
+    }
+ 
+    // Converte uma taxa mensal para anual
+    function taxaMensalParaAnual(taxaMensal) {
+        return Math.pow(1 + taxaMensal, 12) - 1;
+    }
+ 
+    // Lê os inputs e normaliza tudo para uma base mensal de cálculo.
+    // Internamente, todos os cálculos rodam em meses — só a exibição varia.
+    function lerInputs() {
+        const capitalInicial  = parseFloat(document.getElementById("capitalInicial").value);
+        const taxaRaw         = parseFloat(document.getElementById("taxaJuros").value) / 100;
+        const tempoRaw        = parseFloat(document.getElementById("tempoPeriodos").value);
+        const aporteRaw       = parseFloat(document.getElementById("aporteMensal").value);
+        const inflacaoRaw     = parseFloat(document.getElementById("inflacao").value) / 100 || 0;
+        const impostoRenda    = parseFloat(document.getElementById("impostoRenda").value) / 100 || 0;
+ 
+        const periodoTaxa     = document.getElementById("periodoTaxa").value;
+        const periodoTempo    = document.getElementById("periodoTempo").value;
+        const periodoAporte   = document.getElementById("periodoAporte").value;
+        const periodoInflacao = document.getElementById("periodoInflacao").value;
+ 
+        if (isNaN(capitalInicial) || isNaN(taxaRaw) || isNaN(tempoRaw) || isNaN(aporteRaw)) {
+            alert("Preencha os campos obrigatórios: valor inicial, taxa, tempo e aporte.");
+            return null;
+        }
+ 
+        // Normaliza taxa para mensal
+        const taxaMensal = periodoTaxa === "anual"
+            ? taxaAnualParaMensal(taxaRaw)
+            : taxaRaw;
+ 
+        // Normaliza tempo para meses
+        const tempoMeses = periodoTempo === "anos"
+            ? tempoRaw * 12
+            : tempoRaw;
+ 
+        // Normaliza aporte para mensal
+        const aporteMensal = periodoAporte === "anual"
+            ? aporteRaw / 12
+            : aporteRaw;
+ 
+        // Normaliza inflação para mensal
+        const inflacaoMensal = periodoInflacao === "anual"
+            ? taxaAnualParaMensal(inflacaoRaw)
+            : inflacaoRaw;
+ 
+        return {
+            capitalInicial,
+            taxaMensal,
+            tempoMeses: Math.round(tempoMeses),
+            aporteMensal,
+            inflacaoMensal,
+            impostoRenda,
+            // Guarda o período de tempo escolhido para rotular o gráfico
+            labelEixoX: periodoTempo === "anos" ? "Mês" : "Mês"
+        };
+    }
+ 
+    // Calcula as séries mês a mês
+    function calcularSeries({ capitalInicial, taxaMensal, tempoMeses, aporteMensal, inflacaoMensal, impostoRenda }) {
+        const labels         = [];
+        const serieInvestido = [];
+        const serieMontante  = [];
+        const serieValorReal = [];
+ 
+        for (let mes = 0; mes <= tempoMeses; mes++) {
+            const totalInvestido = capitalInicial + aporteMensal * mes;
+ 
+            let montante;
+            if (taxaMensal === 0) {
+                montante = totalInvestido;
+            } else {
+                montante = (capitalInicial * Math.pow(1 + taxaMensal, mes))
+                         + (aporteMensal * ((Math.pow(1 + taxaMensal, mes) - 1) / taxaMensal));
+            }
+ 
+            const lucro     = montante - totalInvestido;
+            const liquido   = montante - (lucro * impostoRenda);
+            const valorReal = liquido / Math.pow(1 + inflacaoMensal, mes);
+ 
+            labels.push(mes);
+            serieInvestido.push(totalInvestido);
+            serieMontante.push(montante);
+            serieValorReal.push(valorReal);
+        }
+ 
+        return { labels, serieInvestido, serieMontante, serieValorReal };
+    }
+ 
+    function exibirResultados(serieInvestido, serieMontante, serieValorReal) {
+        const totalInvestido = serieInvestido[serieInvestido.length - 1];
+        const montanteFinal  = serieMontante[serieMontante.length - 1];
+        const valorRealFinal = serieValorReal[serieValorReal.length - 1];
+        const lucroLiquido   = valorRealFinal - totalInvestido;
+ 
+        document.getElementById("textoInvestido").innerText =
+            "Total investido: R$ " + totalInvestido.toFixed(2);
+        document.getElementById("textoMontante").innerText =
+            "Montante final: R$ " + montanteFinal.toFixed(2);
+        document.getElementById("textoValorReal").innerText =
+            "Valor real final (ajustado por inflação e IR): R$ " + valorRealFinal.toFixed(2);
+        document.getElementById("textoLucroLiquido").innerText =
+            "Lucro líquido total: R$ " + lucroLiquido.toFixed(2);
+    }
+ 
+    const pluginAreaLucro = {
+        id: "areaLucro",
+        beforeDraw(chart) {
+            const { ctx, scales: { x, y }, data } = chart;
+            const investidoData = data.datasets[0].data;
+            const valorRealData = data.datasets[2].data;
+            const pontos        = investidoData.length;
+ 
+            ctx.save();
+            ctx.beginPath();
+ 
+            for (let i = 0; i < pontos; i++) {
+                const px = x.getPixelForValue(i);
+                const py = y.getPixelForValue(valorRealData[i]);
+                if (i === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+            }
+ 
+            for (let i = pontos - 1; i >= 0; i--) {
+                const px = x.getPixelForValue(i);
+                const py = y.getPixelForValue(investidoData[i]);
+                ctx.lineTo(px, py);
+            }
+ 
+            ctx.closePath();
+            ctx.fillStyle = "rgba(29, 158, 117, 0.18)";
+            ctx.fill();
+            ctx.restore();
+        }
+    };
+ 
+    function desenharGrafico(labels, serieInvestido, serieMontante, serieValorReal) {
+        if (graficoAtual) {
+            graficoAtual.destroy();
+        }
+ 
+        graficoAtual = new Chart(document.getElementById("grafico"), {
+            type: "line",
+            plugins: [pluginAreaLucro],
+            data: {
+                labels: labels,
+                datasets: [
+                    {
+                        label: "Total Investido",
+                        data: serieInvestido,
+                        borderColor: "#888780",
+                        backgroundColor: "transparent",
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        tension: 0.3
+                    },
+                    {
+                        label: "Montante Bruto",
+                        data: serieMontante,
+                        borderColor: "#378ADD",
+                        backgroundColor: "transparent",
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        tension: 0.3
+                    },
+                    {
+                        label: "Valor Real Líquido",
+                        data: serieValorReal,
+                        borderColor: "#1D9E75",
+                        backgroundColor: "transparent",
+                        borderWidth: 2.5,
+                        pointRadius: 0,
+                        tension: 0.3
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                interaction: { mode: "index", intersect: false },
+                plugins: {
+                    legend: { position: "top" },
+                    tooltip: {
+                        callbacks: {
+                            label: ctx => ctx.dataset.label + ": R$ " + ctx.parsed.y.toFixed(2)
+                        }
+                    }
+                },
+                scales: {
+                    y: {
+                        ticks: {
+                            callback: val => "R$ " + val.toLocaleString("pt-BR")
+                        }
+                    },
+                    x: {
+                        title: { display: true, text: "Mês" }
+                    }
+                }
+            }
+        });
+    }
+ 
+    function calcular() {
+        const inputs = lerInputs();
+        if (!inputs) return;
+ 
+        const { labels, serieInvestido, serieMontante, serieValorReal } = calcularSeries(inputs);
+ 
+        exibirResultados(serieInvestido, serieMontante, serieValorReal);
+        desenharGrafico(labels, serieInvestido, serieMontante, serieValorReal);
+    }
+</script>
+ 
+</body>
+</html>
+ 
